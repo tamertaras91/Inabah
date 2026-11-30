@@ -1,0 +1,57 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Signing key (made once, then kept in the repo so updates install over the old app)
+        run: |
+          if [ ! -f app/inabah.keystore ]; then
+            keytool -genkeypair -keystore app/inabah.keystore -storetype PKCS12 \
+              -storepass inabah123 -keypass inabah123 -alias inabah \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Inabah"
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add app/inabah.keystore
+            git commit -m "Add signing key [skip ci]"
+            git push
+          fi
+
+      - name: Build
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk Inabah.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Inabah-apk
+          path: Inabah.apk
+
+      - name: Publish to the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest Inabah.apk \
+            --title "إنابة - آخر نسخة" \
+            --notes "نزّل ملف Inabah.apk على الموبايل وسطّبه. النسخة الجديدة بتتسطب فوق القديمة ومش بتمسح بياناتك."
